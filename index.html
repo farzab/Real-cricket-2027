@@ -1,0 +1,311 @@
+<script>
+  window.addEventListener("error", (e) => {
+    const t = document.getElementById("ticker");
+    if (t) t.textContent = "Error: " + (e.message || "Script error");
+  });
+
+  (function () {
+    const TEAMS = {
+      IND: { name: "India", primary: 0x1d5fd6, css: "#1d5fd6", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      AUS: { name: "Australia", primary: 0xf5c400, css: "#f5c400", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      PAK: { name: "Pakistan", primary: 0x15803d, css: "#15803d", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      ENG: { name: "England", primary: 0x1e3a8a, css: "#1e3a8a", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      SA:  { name: "South Africa", primary: 0x047857, css: "#047857", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      NZ:  { name: "New Zealand", primary: 0x111827, css: "#111827", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      SL:  { name: "Sri Lanka", primary: 0x1d4ed8, css: "#1d4ed8", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } },
+      AFG: { name: "Afghanistan", primary: 0x0284c7, css: "#0284c7", overs: { CT: 5, T20WC: 3, ODIWC: 5, CAREER: 4 } }
+    };
+    const ROSTER = ["Opener #1","Opener #2","Top Order #3","Anchor #4","Finisher #5","All-Rounder #6","Keeper #7","Spin #8","Pace #9","Pace #10","Tail #11"];
+    const BALL_HI = [
+      "पहली गेंद — गेंदबाज़ का लय भरा रन-अप, क्रीज़ पर पूरी निगाहें।",
+      "दूसरी गेंद — हल्की स्विंग के साथ गुड लेंथ पर गिरती हुई।",
+      "तीसरी गेंद — तेज़ रफ़्तार बाउंसर, बल्लेबाज़ को संभलना होगा।",
+      "चौथी गेंद — ऑफ स्टंप के बाहर सटीक लाइन, दबाव बढ़ता हुआ।",
+      "पाँचवीं गेंद — धीमी गति की कटर, टाइमिंग का इम्तिहान।",
+      "छठी गेंद — ओवर की आख़िरी गेंद, फ़ील्डिंग टाइट।"
+    ];
+    const SHOT_HI = {
+      SIX: ["गगनचुंबी छक्का! गेंद सीधा स्टैंड्स में।", "लॉफ्टेड पुल और छक्का!"],
+      FOUR: ["शानदार कवर ड्राइव! चार रन।", "गैप में बेहतरीन प्लेसमेंट, चौका।"],
+      RUN2: ["तेज़ रनिंग, दो रन पूरे।"],
+      RUN1: ["सिंगल के साथ स्ट्राइक रोटेट।"],
+      DEFEND: ["ठोस डिफ़ेंस, सुरक्षित ब्लॉक।"],
+      DOT: ["डॉट बॉल, दबाव बरक़रार।"],
+      OUT: ["बड़ा झटका! विकेट का पतन।"]
+    };
+    const DIFF = {
+      easy:   { speed: 0.022, window: 0.24, outChance: 0.14, xp: 1.0 },
+      medium: { speed: 0.032, window: 0.17, outChance: 0.24, xp: 1.4 },
+      hard:   { speed: 0.044, window: 0.12, outChance: 0.36, xp: 2.0 }
+    };
+
+    const teamSelect = document.getElementById("teamSelect");
+    const oppSelect = document.getElementById("oppSelect");
+    const tourSelect = document.getElementById("tournamentSelect");
+    const diffSelect = document.getElementById("difficultySelect");
+    const intro = document.getElementById("intro");
+
+    function fillTeams() {
+      if (!teamSelect || !oppSelect) return;
+      teamSelect.innerHTML = "";
+      oppSelect.innerHTML = "";
+      Object.entries(TEAMS).forEach(([k, v]) => {
+        teamSelect.add(new Option(`${v.name} (${k})`, k));
+        oppSelect.add(new Option(`${v.name} (${k})`, k));
+      });
+      teamSelect.value = "IND";
+      oppSelect.value = "AUS";
+    }
+    fillTeams();
+
+    let career = { xp: 0, caps: 0, trophies: 0 };
+    try { career = JSON.parse(localStorage.getItem("wc_all_career") || '{"xp":0,"caps":0,"trophies":0}'); } catch (_) {}
+
+    let voice = false, sfx = true, camMode = 0, audioCtx = null;
+    const used = new Set();
+    let match = { active: false, phase: "idle", runs: 0, wkts: 0, balls: 0, maxBalls: 30, target: 40, t: 0, swing: 0, hitDir: 0, result: "", flash: 0 };
+
+    function playSfx(kind) {
+      if (!sfx) return;
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = kind === "crowd" ? "sawtooth" : "triangle";
+        const now = audioCtx.currentTime;
+        osc.frequency.setValueAtTime(kind === "six" ? 520 : kind === "out" ? 130 : 260, now);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (kind === "crowd" ? 0.55 : 0.16));
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(now); osc.stop(now + (kind === "crowd" ? 0.55 : 0.16));
+      } catch (_) {}
+    }
+
+    function speak(text) {
+      if (!voice || !("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "hi-IN";
+      window.speechSynthesis.speak(u);
+    }
+
+    function setTicker(msg, doSpeak = false) {
+      const el = document.getElementById("ticker");
+      if (el) el.textContent = msg;
+      if (doSpeak) speak(msg);
+    }
+
+    function pickUnique(pool) {
+      const free = pool.filter(x => !used.has(x));
+      const arr = free.length ? free : pool;
+      const line = arr[Math.floor(Math.random() * arr.length)];
+      used.add(line);
+      return line;
+    }
+
+    const mount = document.getElementById("sceneMount");
+    const fbCanvas = document.getElementById("fallbackCanvas");
+    const fbCtx = fbCanvas ? fbCanvas.getContext("2d") : null;
+    let use3D = false, scene, camera, renderer, ball, batPivot, bowlerMesh, batterMesh;
+
+    try {
+      const w = mount ? mount.clientWidth : 0;
+      const h = mount ? Math.max(1, mount.clientHeight) : 1;
+      if (window.THREE && w > 0) {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x06101c);
+        camera = new THREE.PerspectiveCamera(48, w / h, 0.1, 220);
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(w, h);
+        mount.innerHTML = "";
+        mount.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0x8fb3d9, 0.75));
+        const flood = new THREE.DirectionalLight(0xfff5db, 1.8);
+        flood.position.set(18, 34, 14);
+        scene.add(flood);
+
+        const turf = new THREE.Mesh(new THREE.CircleGeometry(48, 48), new THREE.MeshStandardMaterial({ color: 0x135433 }));
+        turf.rotation.x = -Math.PI / 2;
+        scene.add(turf);
+
+        const pitch = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.08, 22), new THREE.MeshStandardMaterial({ color: 0xc9b07a }));
+        pitch.position.y = 0.04;
+        scene.add(pitch);
+
+        bowlerMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.6, 10), new THREE.MeshStandardMaterial({ color: TEAMS.AUS.primary }));
+        bowlerMesh.position.set(0, 0.9, -11.5);
+        scene.add(bowlerMesh);
+
+        batterMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 1.7, 10), new THREE.MeshStandardMaterial({ color: TEAMS.IND.primary }));
+        batterMesh.position.set(0.9, 0.95, 10.6);
+        scene.add(batterMesh);
+
+        batPivot = new THREE.Group();
+        batPivot.position.set(0.55, 1.15, 10.3);
+        const bat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.1, 0.06), new THREE.MeshStandardMaterial({ color: 0xd9a05b }));
+        bat.position.y = -0.45;
+        batPivot.add(bat);
+        scene.add(batPivot);
+
+        ball = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 14), new THREE.MeshStandardMaterial({ color: 0xb91c1c }));
+        ball.position.set(0, 1.5, -10.5);
+        scene.add(ball);
+        use3D = true;
+
+        window.addEventListener("resize", () => {
+          if (!mount || !renderer || !camera) return;
+          camera.aspect = mount.clientWidth / Math.max(1, mount.clientHeight);
+          camera.updateProjectionMatrix();
+          renderer.setSize(mount.clientWidth, mount.clientHeight);
+        });
+      }
+    } catch (_) { use3D = false; }
+
+    if (!use3D && mount && fbCanvas) {
+      mount.style.display = "none";
+      fbCanvas.style.display = "block";
+    }
+
+    function syncKits() {
+      const t = TEAMS[teamSelect && teamSelect.value] || TEAMS.IND;
+      const o = TEAMS[oppSelect && oppSelect.value] || TEAMS.AUS;
+      if (use3D && batterMesh && bowlerMesh) {
+        batterMesh.material.color.setHex(t.primary);
+        bowlerMesh.material.color.setHex(o.primary);
+      }
+    }
+
+    function updateHUD() {
+      const tCode = (teamSelect && teamSelect.value) || "IND";
+      const oCode = (oppSelect && oppSelect.value) || "AUS";
+      const tour = (tourSelect && tourSelect.value) || "CT";
+      const ov = `${Math.floor(match.balls / 6)}.${match.balls % 6}`;
+      const maxOv = Math.floor(match.maxBalls / 6);
+      document.getElementById("tvBug").textContent = `${tCode} ${match.runs}/${match.wkts} · Ov ${ov}`;
+      document.getElementById("scoreVal").textContent = `${tCode} ${match.runs}/${match.wkts} (${ov}/${maxOv})`;
+      document.getElementById("stageVal").textContent = `${tour} · Target ${match.target} vs ${oCode}`;
+      document.getElementById("careerVal").textContent = `${career.xp} XP · ${career.caps} Caps · ${career.trophies} 🏆`;
+      document.getElementById("kitVal").textContent = `${TEAMS[tCode].name} · ${ROSTER[match.wkts % 11]}`;
+      document.getElementById("modeBadge").textContent = tour;
+      syncKits();
+    }
+
+    function saveCareer() {
+      try { localStorage.setItem("wc_all_career", JSON.stringify(career)); } catch (_) {}
+      updateHUD();
+    }
+
+    function startMatch() {
+      if (intro) intro.classList.add("hidden");
+      if (!teamSelect || !teamSelect.options.length) fillTeams();
+      used.clear();
+      const tour = (tourSelect && tourSelect.value) || "CT";
+      const diff = (diffSelect && diffSelect.value) || "medium";
+      const ov = (TEAMS[teamSelect.value] || TEAMS.IND).overs[tour] || 4;
+      match = {
+        active: true, phase: "idle", runs: 0, wkts: 0, balls: 0, maxBalls: ov * 6,
+        target: Math.floor(ov * (diff === "hard" ? 9.5 : diff === "medium" ? 8.2 : 7.0)),
+        t: 0, swing: 0, hitDir: 0, result: "", flash: 0
+      };
+      if (tour === "CAREER") career.caps += 1;
+      saveCareer();
+      setTicker(`${tour} मैच शुरू! Bowl दबाएं — ${ov} ओवर में ${match.target} रन चाहिए।`, true);
+    }
+
+    function bowl() {
+      if (!match.active) startMatch();
+      if (match.phase !== "idle") return;
+      match.phase = "bowling"; match.t = 0; match.swing = (Math.random() - 0.5) * 0.9; match.hitDir = 0;
+      playSfx("bowl");
+      setTicker(BALL_HI[match.balls % BALL_HI.length], true);
+    }
+
+    function hit(type) {
+      if (!match.active) return;
+      if (match.phase === "idle") { bowl(); return; }
+      const d = DIFF[(diffSelect && diffSelect.value) || "medium"] || DIFF.medium;
+      const err = Math.abs(match.t - 0.78);
+      let runs = 0, out = false, bucket = "DOT";
+      if (err <= d.window * 0.45) { runs = type === "pull" ? 6 : 4; bucket = runs === 6 ? "SIX" : "FOUR"; match.hitDir = type === "pull" ? -1 : 1; }
+      else if (err <= d.window) { runs = type === "defend" ? 1 : 2; bucket = runs === 1 ? "RUN1" : "RUN2"; match.hitDir = 0.4; }
+      else if (type === "defend") { bucket = "DEFEND"; }
+      else if (Math.random() < d.outChance) { out = true; bucket = "OUT"; }
+
+      match.runs += runs;
+      if (out) match.wkts += 1;
+      match.balls += 1;
+      match.phase = "hit";
+      match.result = out ? "OUT! 🎯" : runs ? `${runs} RUNS` : bucket;
+      match.flash = 45;
+      if (batPivot) batPivot.rotation.z = -1.2;
+      playSfx(runs === 6 ? "six" : out ? "out" : "crowd");
+      career.xp += Math.round((runs * 10 + (out ? 0 : 15)) * d.xp);
+
+      const line = pickUnique(SHOT_HI[bucket]);
+      if (match.runs >= match.target || match.balls >= match.maxBalls || match.wkts >= 10) {
+        match.active = false; match.phase = "done";
+        if (match.runs >= match.target) { career.trophies += 1; career.xp += 120; }
+        setTicker(`${line} — मैच समाप्त (${match.runs}/${match.wkts}).`, true);
+      } else {
+        setTicker(line, true);
+        setTimeout(() => { if (match.active) { match.phase = "idle"; if (batPivot) batPivot.rotation.z = 0; } }, 750);
+      }
+      saveCareer();
+    }
+
+    function drawFallback() {
+      if (!fbCtx) return;
+      const t = TEAMS[(teamSelect && teamSelect.value) || "IND"] || TEAMS.IND;
+      const o = TEAMS[(oppSelect && oppSelect.value) || "AUS"] || TEAMS.AUS;
+      fbCtx.fillStyle = "#0e291e"; fbCtx.fillRect(0, 0, 1280, 560);
+      fbCtx.fillStyle = "#d2ba84"; fbCtx.beginPath(); fbCtx.moveTo(575, 180); fbCtx.lineTo(705, 180); fbCtx.lineTo(860, 515); fbCtx.lineTo(420, 515); fbCtx.closePath(); fbCtx.fill();
+      fbCtx.fillStyle = o.css; fbCtx.fillRect(625, 150, 30, 40);
+      fbCtx.fillStyle = t.css; fbCtx.fillRect(718, 390, 40, 74);
+      const bx = 640 + (726 - 640) * match.t, by = 186 + (438 - 186) * match.t;
+      fbCtx.fillStyle = "#b91c1c"; fbCtx.beginPath(); fbCtx.arc(bx, by, 9, 0, Math.PI * 2); fbCtx.fill();
+      if (match.flash > 0 && match.result) {
+        fbCtx.fillStyle = "#eef4fa"; fbCtx.font = "800 36px system-ui"; fbCtx.textAlign = "center"; fbCtx.fillText(match.result, 640, 270); match.flash--;
+      }
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const d = DIFF[(diffSelect && diffSelect.value) || "medium"] || DIFF.medium;
+      if (match.active && match.phase === "bowling") match.t = Math.min(1, match.t + d.speed);
+      if (use3D && renderer && scene && camera && ball) {
+        const z = -10.5 + match.t * 20.8;
+        const y = match.phase === "bowling" ? (match.t < 0.65 ? 1.8 - match.t * 2.1 : 0.45 + (match.t - 0.65) * 1.4) : 1.4;
+        ball.position.set(match.swing * Math.sin(match.t * Math.PI), y, match.phase === "hit" ? ball.position.z - 0.7 : z);
+        if (camMode === 0) camera.position.set(0, 5.4, 18.5);
+        else if (camMode === 1) camera.position.set(-7.5, 3.8, 12.0);
+        else camera.position.set(0, 16.5, 4.0);
+        camera.lookAt(0, 1.1, -2.5);
+        renderer.render(scene, camera);
+      } else {
+        drawFallback();
+      }
+    }
+
+    document.getElementById("enterBtn").addEventListener("click", startMatch);
+    document.getElementById("skipBtn").addEventListener("click", () => intro && intro.classList.add("hidden"));
+    document.getElementById("introBtn").addEventListener("click", () => intro && intro.classList.remove("hidden"));
+    document.getElementById("startBtn").addEventListener("click", startMatch);
+    document.getElementById("bowlBtn").addEventListener("click", bowl);
+    document.getElementById("camBtn").addEventListener("click", (e) => { camMode = (camMode + 1) % 3; e.target.textContent = `Cam: ${["Broadcast","Slip","Aerial"][camMode]}`; });
+    document.getElementById("sfxBtn").addEventListener("click", (e) => { sfx = !sfx; e.target.textContent = `SFX: ${sfx ? "ON" : "OFF"}`; });
+    document.getElementById("voiceBtn").addEventListener("click", (e) => { voice = !voice; e.target.textContent = `Voice: ${voice ? "ON" : "OFF"}`; });
+    document.querySelectorAll("[data-shot]").forEach(b => b.addEventListener("click", () => hit(b.dataset.shot)));
+    document.getElementById("resetBtn").addEventListener("click", () => { career = { xp: 0, caps: 0, trophies: 0 }; saveCareer(); });
+    teamSelect.addEventListener("change", updateHUD); oppSelect.addEventListener("change", updateHUD); tourSelect.addEventListener("change", updateHUD);
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === " ") { e.preventDefault(); bowl(); }
+      if (k === "a") hit("defend"); if (k === "s") hit("drive"); if (k === "d") hit("pull");
+    });
+
+    updateHUD();
+    animate();
+  })();
+</script>
